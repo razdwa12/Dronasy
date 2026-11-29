@@ -1,0 +1,81 @@
+==================================================
+ DRONASY - KOMENDY
+==================================================
+
+--------------------------------------------------
+ 0. START (przy kazdym nowym terminalu)
+--------------------------------------------------
+cd ~/Desktop/dronasy
+source .venv/bin/activate
+
+
+--------------------------------------------------
+ 1. FAZA 2 - TRASY A* (osobno dla kazdej mapy)
+--------------------------------------------------
+Zwykla trasa:
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc
+python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc
+
+Z 5 losowymi przeszkodami:
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5
+python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc --przeszkody 5
+
+Te same przeszkody za kazdym razem (seed):
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5 --seed 3
+
+Wlasny start i cel (wschod, polnoc w metrach):
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --start 360200 505600 --cel 361500 507300
+
+Strefa do ominiecia (kolo X Y R):
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --omin 360600 506550 120
+
+Losowy start i cel: w pliku faza2 na gorze ustaw LOSUJ = 1
+
+Wynik: trasy/trasa_<mapa>_<data>_<godzina>.npy i .png
+
+
+--------------------------------------------------
+ 2. FAZA 4 - TRENING PPO
+--------------------------------------------------
+Od zera:
+python faza4_trening.py 3e6 8
+
+Wznowienie (liczba = DODATKOWE kroki):
+python faza4_trening.py 2e6 8 --wznow model/ostatni.zip
+
+Ctrl+C = przerwanie i zapis model/ostatni.zip
+
+Podglad treningu (drugi terminal, po komendach z punktu 0):
+tensorboard --logdir logi --reload_interval 5
+potem w przegladarce: http://localhost:6006
+
+Pliki w model/:
+  best_model.zip  -> do lotu (faza 5)
+  ostatni.zip     -> do wznawiania treningu
+  checkpointy/    -> kopie co 100 tys. krokow
+
+
+--------------------------------------------------
+ 3. FAZA 5 - WIZUALIZACJA LOTU
+--------------------------------------------------
+Najnowsza trasa:
+python faza5_lot.py --gui
+
+Lista tras:
+ls trasy/trasa_*.npy
+
+Konkretna trasa (wpisz poczatek nazwy i nacisnij TAB):
+python faza5_lot.py trasy/trasa_PP_srodka_<data>_<godzina>.npy --gui
+python faza5_lot.py trasy/trasa_Poznan_glowny_<data>_<godzina>.npy --gui
+
+Bez okna 3D (szybciej, tylko wyniki i wykres):
+python faza5_lot.py
+
+Lot bezpieczny gdy: "blad w skali mapy ... max" < 10 m
+
+
+--------------------------------------------------
+ 4. GIT
+--------------------------------------------------
+cd ~/Desktop/Dronasy
+git pull
