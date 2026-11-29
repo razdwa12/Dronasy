@@ -20,7 +20,7 @@ ref = np.column_stack([np.interp(s_gesto, s, ref[:, k]) for k in range(3)])
 print("dlugosc trasy w symulacji [m]:", round(s[-1], 2))
 
 # Zadanie 5.2
-model = PPO.load("model/best_model")
+model = PPO.load("model/best_model", device="cpu")
 env = WaypointAviary(gui=GUI, losuj_cel=False)
 env.ustaw_cel(ref[0])
 obs, _ = env.reset()
