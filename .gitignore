@@ -1,0 +1,21 @@
+# srodowisko
+.venv/
+__pycache__/
+*.pyc
+.vscode/
+
+# dane z Geoportalu (duze pliki)
+data/*.asc
+data/*.tif
+data/*.gz
+
+# wyniki
+/trasa_*.npy
+/trasa_*.png
+/lot_*.npy
+/lot_*.png
+*.npy
+
+# trening
+model/
+logi/

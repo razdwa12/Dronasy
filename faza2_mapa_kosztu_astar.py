@@ -1,0 +1,170 @@
+import os
+import argparse
+import warnings
+import heapq
+import numpy as np
+import cv2
+import matplotlib.pyplot as plt
+from mapa import wczytaj_mape
+
+warnings.filterwarnings("ignore", "All-NaN slice")
+
+# Zadanie 2.0
+MAPA = "data/PP_srodka.asc"
+LOSUJ = 0
+START_XY = (360617, 506096)
+CEL_XY = (360460, 507046)
+MIN_ODLEGLOSC = 500.0
+
+# Zadanie 2.1
+parser = argparse.ArgumentParser()
+parser.add_argument("nmpt", nargs="?", default=MAPA)
+parser.add_argument("--nmt", default=None)
+parser.add_argument("--start", nargs=2, type=float, default=None)
+parser.add_argument("--cel", nargs=2, type=float, default=None)
+parser.add_argument("--omin", nargs=3, type=float, action="append", default=[],
+                    metavar=("X", "Y", "R"))
+parser.add_argument("--omin_prost", nargs=4, type=float, action="append", default=[],
+                    metavar=("X1", "Y1", "X2", "Y2"))
+args = parser.parse_args()
+nazwa = os.path.splitext(os.path.basename(args.nmpt))[0]
+
+CELL = 5
+D_MIN = 10.0
+Z_AGL_MAX = 60.0
+MARGIN = 2
+LAMBDA = 5.0
+MU = 1.0
+
+grunt, powierzchnia, X0, Y0 = wczytaj_mape(args.nmpt, args.nmt, CELL)
+r, c = grunt.shape
+
+# Zadanie 2.2
+brak = np.isnan(grunt) | np.isnan(powierzchnia)
+pow0 = np.where(brak, 0, powierzchnia).astype(np.float32)
+kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * MARGIN + 1, 2 * MARGIN + 1))
+pow_bezp = cv2.dilate(pow0, kernel)
+
+z_lot = pow_bezp + D_MIN
+zakaz = brak | (z_lot - np.nan_to_num(grunt) > Z_AGL_MAX)
+zakaz = cv2.dilate(zakaz.astype(np.uint8), kernel).astype(bool)
+
+h_obj = np.nan_to_num(powierzchnia - grunt)
+budynki = (h_obj > 3).astype(np.uint8)
+n_obiektow, _ = cv2.connectedComponents(budynki)
+print("siatka:", r, "x", c, "komorek po", CELL, "m")
+print("obiekty wykryte:", n_obiektow - 1)
+
+# Zadanie 2.2b
+xs = X0 + (np.arange(c) + 0.5) * CELL
+ys = Y0 + r * CELL - (np.arange(r) + 0.5) * CELL
+XX, YY = np.meshgrid(xs, ys)
+strefy = np.zeros_like(zakaz)
+for x, y, promien in args.omin:
+    strefy |= np.hypot(XX - x, YY - y) <= promien
+for x1, y1, x2, y2 in args.omin_prost:
+    strefy |= (XX >= min(x1, x2)) & (XX <= max(x1, x2)) & (YY >= min(y1, y2)) & (YY <= max(y1, y2))
+zakaz = zakaz | strefy
+print("strefy do ominiecia:", len(args.omin) + len(args.omin_prost), "komorek:", int(strefy.sum()))
+print("zakazane [%]:", 100 * zakaz.mean())
+
+
+def do_komorki(x, y):
+    return int((Y0 + r * CELL - y) // CELL), int((x - X0) // CELL)
+
+
+def do_metrow(i, j):
+    return X0 + (j + 0.5) * CELL, Y0 + r * CELL - (i + 0.5) * CELL
+
+
+# Zadanie 2.3
+def koszt(a, b):
+    d = CELL * np.hypot(b[0] - a[0], b[1] - a[1])
+    dz = z_lot[b] - z_lot[a]
+    return d + LAMBDA * max(dz, 0) + MU * max(-dz, 0)
+
+
+def astar(start, cel):
+    ruchy = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
+    g = {start: 0.0}
+    skad = {}
+    kolejka = [(0.0, start)]
+    while kolejka:
+        _, a = heapq.heappop(kolejka)
+        if a == cel:
+            break
+        for di, dj in ruchy:
+            b = (a[0] + di, a[1] + dj)
+            if not (0 <= b[0] < r and 0 <= b[1] < c) or zakaz[b]:
+                continue
+            nowe = g[a] + koszt(a, b)
+            if nowe < g.get(b, np.inf):
+                g[b] = nowe
+                skad[b] = a
+                h = CELL * np.hypot(cel[0] - b[0], cel[1] - b[1])
+                heapq.heappush(kolejka, (nowe + h, b))
+    sciezka = [cel]
+    while sciezka[-1] != start:
+        sciezka.append(skad[sciezka[-1]])
+    return sciezka[::-1], g[cel]
+
+
+# Zadanie 2.4
+def najblizsza_wolna(i, j):
+    wolne = np.argwhere(~zakaz)
+    k = np.argmin(np.hypot(wolne[:, 0] - i, wolne[:, 1] - j))
+    return tuple(wolne[k])
+
+
+def losuj_punkty():
+    wolne = np.argwhere(~zakaz)
+    while True:
+        a, b = wolne[np.random.randint(len(wolne), size=2)]
+        if CELL * np.hypot(*(a - b)) >= MIN_ODLEGLOSC:
+            return tuple(a), tuple(b)
+
+
+if args.start or args.cel:
+    start = najblizsza_wolna(*do_komorki(*(args.start or START_XY)))
+    cel = najblizsza_wolna(*do_komorki(*(args.cel or CEL_XY)))
+elif LOSUJ == 1:
+    start, cel = losuj_punkty()
+else:
+    start = najblizsza_wolna(*do_komorki(*START_XY))
+    cel = najblizsza_wolna(*do_komorki(*CEL_XY))
+print("start [m]:", np.round(do_metrow(*start)), "cel [m]:", np.round(do_metrow(*cel)))
+sciezka, J = astar(start, cel)
+
+trasa = np.array([(*do_metrow(i, j), z_lot[i, j]) for i, j in sciezka])
+dl = np.sum(np.linalg.norm(np.diff(trasa[:, :2], axis=0), axis=1))
+wzn = np.sum(np.clip(np.diff(trasa[:, 2]), 0, None))
+print("koszt J:", round(J, 1))
+print("dlugosc [m]:", round(dl, 1), "prosta [m]:", round(np.linalg.norm(trasa[-1, :2] - trasa[0, :2]), 1))
+print("suma wznoszen [m]:", round(wzn, 1))
+np.save("trasa_" + nazwa + ".npy", trasa)
+
+# Zadanie 2.5
+ext = [X0, X0 + c * CELL, Y0, Y0 + r * CELL]
+fig, ax = plt.subplots(1, 2, figsize=(16, 7))
+ax[0].imshow(np.ma.masked_where(brak, h_obj), cmap="viridis", vmin=0, vmax=30, extent=ext)
+ax[0].imshow(np.ma.masked_where(~zakaz, zakaz), cmap="autumn", alpha=0.6, extent=ext)
+if strefy.any():
+    ax[0].contour(XX, YY, strefy.astype(float), levels=[0.5], colors="cyan", linewidths=2)
+ax[0].plot(trasa[:, 0], trasa[:, 1], "r-", lw=2)
+ax[0].plot(trasa[0, 0], trasa[0, 1], "wo", ms=8)
+ax[0].plot(trasa[-1, 0], trasa[-1, 1], "w*", ms=14)
+ax[0].set_title("Trasa A*: " + nazwa)
+
+s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(trasa[:, :2], axis=0), axis=1))])
+pod = [np.nan_to_num(powierzchnia)[i, j] for i, j in sciezka]
+dol = np.nanmin(grunt) - 5
+ax[1].fill_between(s, dol, pod, color="gray", label="teren + obiekty")
+ax[1].plot(s, trasa[:, 2], "r-", lw=2, label="wysokosc lotu")
+ax[1].set_xlabel("droga [m]")
+ax[1].set_ylabel("wysokosc [m n.p.m.]")
+ax[1].set_ylim(dol, None)
+ax[1].legend()
+ax[1].set_title("Profil lotu")
+plt.tight_layout()
+plt.savefig("trasa_" + nazwa + ".png", dpi=100)
+plt.show()
