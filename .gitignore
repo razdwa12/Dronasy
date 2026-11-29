@@ -19,3 +19,4 @@ data/*.gz
 # trening
 model/
 logi/
+/trasy/

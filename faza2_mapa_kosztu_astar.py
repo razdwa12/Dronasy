@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 import argparse
 import warnings
 import heapq
@@ -141,7 +142,11 @@ wzn = np.sum(np.clip(np.diff(trasa[:, 2]), 0, None))
 print("koszt J:", round(J, 1))
 print("dlugosc [m]:", round(dl, 1), "prosta [m]:", round(np.linalg.norm(trasa[-1, :2] - trasa[0, :2]), 1))
 print("suma wznoszen [m]:", round(wzn, 1))
+os.makedirs("trasy", exist_ok=True)
+archiwum = "trasy/trasa_" + nazwa + "_" + datetime.now().strftime("%Y%m%d_%H%M%S")
 np.save("trasa_" + nazwa + ".npy", trasa)
+np.save(archiwum + ".npy", trasa)
+print("zapisano: trasa_" + nazwa + ".npy oraz " + archiwum + ".npy")
 
 # Zadanie 2.5
 ext = [X0, X0 + c * CELL, Y0, Y0 + r * CELL]
@@ -167,4 +172,5 @@ ax[1].legend()
 ax[1].set_title("Profil lotu")
 plt.tight_layout()
 plt.savefig("trasa_" + nazwa + ".png", dpi=100)
+plt.savefig(archiwum + ".png", dpi=100)
 plt.show()
