@@ -75,7 +75,23 @@ Lot bezpieczny gdy: "blad w skali mapy ... max" < 10 m
 
 
 --------------------------------------------------
- 4. GIT
+ 4. FAZA 7 - EWALUACJA NA WIELU TRASACH (do raportu)
 --------------------------------------------------
-cd ~/Desktop/Dronasy
+20 losowych tras na obu mapach:
+python faza7_ewaluacja.py
+
+20 tras z 5 przeszkodami na kazdej:
+python faza7_ewaluacja.py --n 20 --przeszkody 5
+
+Inny zestaw tras (seed):
+python faza7_ewaluacja.py --n 20 --przeszkody 5 --seed 1
+
+Wynik: wyniki/ewaluacja_<data>_<godzina>/
+  podsumowanie.txt, wyniki.csv, statystyki.png, trasy.png
+
+
+--------------------------------------------------
+ 5. GIT
+--------------------------------------------------
+cd ~/Desktop/dronasy
 git pull

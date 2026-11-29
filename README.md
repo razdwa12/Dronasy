@@ -59,6 +59,7 @@ W trakcie treningu cel jest losowany w otoczeniu ±1 m. W fazie 5 trasa A\* jest
 | `faza2_mapa_kosztu_astar.py` | System wizyjny (OpenCV: dylatacja, detekcja obiektów), mapa kosztu, A\*, strefy do ominięcia, zapis `trasa_<mapa>.npy` i wykresu |
 | `waypoint_env.py` | Własne środowisko `WaypointAviary` (Gymnasium) na bazie `gym-pybullet-drones`: obserwacja, nagroda, warunki rozbicia |
 | `faza4_trening.py` | Trening PPO: równoległe środowiska, ewaluacja, checkpointy, zapis przy Ctrl+C, wznawianie |
+| `faza7_ewaluacja.py` | Ewaluacja na serii losowych tras (obie mapy, opcjonalnie przeszkody): tabela CSV, podsumowanie i wykresy do raportu |
 | `faza5_lot.py` | Lot wytrenowanego drona po trasie A\*, statystyki błędu, wykresy, podgląd 3D (`--gui`) |
 | `data/` | Mapy NMPT z Geoportalu (nie są w repo – instrukcja w `data/README.md`) |
 | `docs/` | Przykładowe wyniki |
@@ -241,6 +242,28 @@ python faza5_lot.py trasy/trasa_PP_srodka_20261129_154049.npy --gui
 Wynik: błąd średni i maksymalny (w symulacji i w skali mapy) oraz `trasy/lot_<mapa>_<data>_<godzina>.npy` i `.png` obok trasy.
 
 ![Lot PPO po trasie A*](docs/lot_ppo.png)
+
+### 4. Ewaluacja na wielu trasach (faza 7)
+
+Losuje trasy naprzemiennie na obu mapach (start i cel 500–1200 m od siebie), planuje A\*, leci bez okna i zbiera wyniki:
+
+```
+python faza7_ewaluacja.py
+python faza7_ewaluacja.py --n 20 --przeszkody 5
+python faza7_ewaluacja.py --n 20 --przeszkody 5 --seed 1
+```
+
+Wynik w `wyniki/ewaluacja_<data>_<godzina>/`:
+
+| Plik | Zawartość |
+|---|---|
+| `podsumowanie.txt` | Tabela per mapa i razem: % sukcesów, błąd średni/max, wydłużenie trasy, czas lotu |
+| `wyniki.csv` | Jeden wiersz na trasę (start, cel, długość, koszt J z przeszkodami i bez, błędy, sukces) |
+| `statystyki.png` | Histogram błędu max, błąd a długość trasy, charakter tras |
+| `trasy.png` | Wszystkie trasy na mapach, kolor = błąd max |
+| `trasa_XX.npy`, `lot_XX.npy` | Dane każdej trasy i lotu |
+
+Sukces = dron dotarł do celu, nie rozbił się i max błąd < `D_MIN` (10 m).
 
 ## Parametry
 
