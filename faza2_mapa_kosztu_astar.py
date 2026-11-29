@@ -1,8 +1,8 @@
 import os
-from datetime import datetime
 import argparse
 import warnings
 import heapq
+from datetime import datetime
 import numpy as np
 import cv2
 import matplotlib.pyplot as plt
@@ -17,6 +17,19 @@ START_XY = (360617, 506096)
 CEL_XY = (360460, 507046)
 MIN_ODLEGLOSC = 500.0
 
+LOSOWE_PRZESZKODY = 0
+NA_TRASIE = 1
+PRZESZKODA_R = (10.0, 40.0)
+PRZESZKODA_H = (30.0, 80.0)
+SEED = None
+
+CELL = 5
+D_MIN = 10.0
+Z_AGL_MAX = 60.0
+MARGIN = 2
+LAMBDA = 5.0
+MU = 1.0
+
 # Zadanie 2.1
 parser = argparse.ArgumentParser()
 parser.add_argument("nmpt", nargs="?", default=MAPA)
@@ -27,47 +40,40 @@ parser.add_argument("--omin", nargs=3, type=float, action="append", default=[],
                     metavar=("X", "Y", "R"))
 parser.add_argument("--omin_prost", nargs=4, type=float, action="append", default=[],
                     metavar=("X1", "Y1", "X2", "Y2"))
+parser.add_argument("--przeszkody", type=int, default=LOSOWE_PRZESZKODY)
+parser.add_argument("--seed", type=int, default=SEED)
 args = parser.parse_args()
+np.random.seed(args.seed)
 nazwa = os.path.splitext(os.path.basename(args.nmpt))[0]
-
-CELL = 5
-D_MIN = 10.0
-Z_AGL_MAX = 60.0
-MARGIN = 2
-LAMBDA = 5.0
-MU = 1.0
 
 grunt, powierzchnia, X0, Y0 = wczytaj_mape(args.nmpt, args.nmt, CELL)
 r, c = grunt.shape
-
-# Zadanie 2.2
 brak = np.isnan(grunt) | np.isnan(powierzchnia)
-pow0 = np.where(brak, 0, powierzchnia).astype(np.float32)
-kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * MARGIN + 1, 2 * MARGIN + 1))
-pow_bezp = cv2.dilate(pow0, kernel)
 
-z_lot = pow_bezp + D_MIN
-zakaz = brak | (z_lot - np.nan_to_num(grunt) > Z_AGL_MAX)
-zakaz = cv2.dilate(zakaz.astype(np.uint8), kernel).astype(bool)
-
-h_obj = np.nan_to_num(powierzchnia - grunt)
-budynki = (h_obj > 3).astype(np.uint8)
-n_obiektow, _ = cv2.connectedComponents(budynki)
-print("siatka:", r, "x", c, "komorek po", CELL, "m")
-print("obiekty wykryte:", n_obiektow - 1)
-
-# Zadanie 2.2b
 xs = X0 + (np.arange(c) + 0.5) * CELL
 ys = Y0 + r * CELL - (np.arange(r) + 0.5) * CELL
 XX, YY = np.meshgrid(xs, ys)
-strefy = np.zeros_like(zakaz)
+
+strefy = np.zeros((r, c), dtype=bool)
 for x, y, promien in args.omin:
     strefy |= np.hypot(XX - x, YY - y) <= promien
 for x1, y1, x2, y2 in args.omin_prost:
     strefy |= (XX >= min(x1, x2)) & (XX <= max(x1, x2)) & (YY >= min(y1, y2)) & (YY <= max(y1, y2))
-zakaz = zakaz | strefy
-print("strefy do ominiecia:", len(args.omin) + len(args.omin_prost), "komorek:", int(strefy.sum()))
-print("zakazane [%]:", 100 * zakaz.mean())
+print("siatka:", r, "x", c, "komorek po", CELL, "m")
+print("strefy do ominiecia:", len(args.omin) + len(args.omin_prost))
+
+
+# Zadanie 2.2
+def mapa_kosztu(pow_):
+    pow0 = np.where(brak, 0, pow_).astype(np.float32)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * MARGIN + 1, 2 * MARGIN + 1))
+    z = cv2.dilate(pow0, kernel) + D_MIN
+    zak = brak | (z - np.nan_to_num(grunt) > Z_AGL_MAX)
+    zak = cv2.dilate(zak.astype(np.uint8), kernel).astype(bool)
+    return z, zak | strefy
+
+
+z_lot, zakaz = mapa_kosztu(powierzchnia)
 
 
 def do_komorki(x, y):
@@ -104,6 +110,8 @@ def astar(start, cel):
                 skad[b] = a
                 h = CELL * np.hypot(cel[0] - b[0], cel[1] - b[1])
                 heapq.heappush(kolejka, (nowe + h, b))
+    if cel not in skad:
+        raise SystemExit("brak trasy - cel jest odciety przeszkodami lub strefami")
     sciezka = [cel]
     while sciezka[-1] != start:
         sciezka.append(skad[sciezka[-1]])
@@ -134,6 +142,36 @@ else:
     start = najblizsza_wolna(*do_komorki(*START_XY))
     cel = najblizsza_wolna(*do_komorki(*CEL_XY))
 print("start [m]:", np.round(do_metrow(*start)), "cel [m]:", np.round(do_metrow(*cel)))
+
+# Zadanie 2.5
+przeszkody = []
+trasa_bez = None
+if args.przeszkody > 0:
+    sciezka0, J0 = astar(start, cel)
+    trasa_bez = np.array([do_metrow(i, j) for i, j in sciezka0])
+    p_start = np.array(do_metrow(*start))
+    p_cel = np.array(do_metrow(*cel))
+    while len(przeszkody) < args.przeszkody:
+        if NA_TRASIE == 1:
+            k = np.random.randint(len(trasa_bez))
+            x, y = trasa_bez[k] + np.random.uniform(-15, 15, size=2)
+        else:
+            x = np.random.uniform(xs[0], xs[-1])
+            y = np.random.uniform(ys[-1], ys[0])
+        promien = np.random.uniform(*PRZESZKODA_R)
+        wys = np.random.uniform(*PRZESZKODA_H)
+        if min(np.hypot(x - p_start[0], y - p_start[1]), np.hypot(x - p_cel[0], y - p_cel[1])) < promien + 30:
+            continue
+        przeszkody.append((x, y, promien, wys))
+
+    for x, y, promien, wys in przeszkody:
+        maska = np.hypot(XX - x, YY - y) <= promien
+        powierzchnia[maska] = np.maximum(powierzchnia[maska], grunt[maska] + wys)
+        print("przeszkoda: x=%.0f y=%.0f R=%.0f m H=%.0f m" % (x, y, promien, wys))
+    z_lot, zakaz = mapa_kosztu(powierzchnia)
+    print("koszt J bez przeszkod:", round(J0, 1))
+
+print("zakazane [%]:", round(100 * zakaz.mean(), 2))
 sciezka, J = astar(start, cel)
 
 trasa = np.array([(*do_metrow(i, j), z_lot[i, j]) for i, j in sciezka])
@@ -148,16 +186,22 @@ np.save("trasa_" + nazwa + ".npy", trasa)
 np.save(archiwum + ".npy", trasa)
 print("zapisano: trasa_" + nazwa + ".npy oraz " + archiwum + ".npy")
 
-# Zadanie 2.5
+# Zadanie 2.6
+h_obj = np.nan_to_num(powierzchnia - grunt)
 ext = [X0, X0 + c * CELL, Y0, Y0 + r * CELL]
 fig, ax = plt.subplots(1, 2, figsize=(16, 7))
 ax[0].imshow(np.ma.masked_where(brak, h_obj), cmap="viridis", vmin=0, vmax=30, extent=ext)
 ax[0].imshow(np.ma.masked_where(~zakaz, zakaz), cmap="autumn", alpha=0.6, extent=ext)
 if strefy.any():
     ax[0].contour(XX, YY, strefy.astype(float), levels=[0.5], colors="cyan", linewidths=2)
-ax[0].plot(trasa[:, 0], trasa[:, 1], "r-", lw=2)
+for x, y, promien, wys in przeszkody:
+    ax[0].add_patch(plt.Circle((x, y), promien, fill=False, color="magenta", lw=2))
+if trasa_bez is not None:
+    ax[0].plot(trasa_bez[:, 0], trasa_bez[:, 1], "w--", lw=1, label="bez przeszkod")
+ax[0].plot(trasa[:, 0], trasa[:, 1], "r-", lw=2, label="trasa")
 ax[0].plot(trasa[0, 0], trasa[0, 1], "wo", ms=8)
 ax[0].plot(trasa[-1, 0], trasa[-1, 1], "w*", ms=14)
+ax[0].legend(loc="lower right")
 ax[0].set_title("Trasa A*: " + nazwa)
 
 s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(trasa[:, :2], axis=0), axis=1))])

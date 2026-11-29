@@ -131,7 +131,17 @@ python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --omin 360600 506550 120 --
 - `--omin X Y R` – koło o środku (X, Y) i promieniu R metrów
 - `--omin_prost X1 Y1 X2 Y2` – prostokąt
 
-Wynik: `trasa_<mapa>.npy` i `trasa_<mapa>.png`.
+Losowe przeszkody (np. wieże/dźwigi o wysokości 30–80 m i promieniu 10–40 m):
+
+```
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5 --seed 3
+```
+
+Ustawienia na górze pliku: `LOSOWE_PRZESZKODY` (liczba), `NA_TRASIE` (1 = stawiane na trasie wyznaczonej bez przeszkód, 0 = gdziekolwiek na mapie), `PRZESZKODA_R`, `PRZESZKODA_H`, `SEED` (ten sam seed = te same przeszkody).
+Przeszkody podnoszą powierzchnię terenu, więc A\* sam decyduje, czy je obejść, czy przelecieć nad nimi (jeśli zmieszczą się w limicie `Z_AGL_MAX`).
+
+Wynik: `trasa_<mapa>.npy` i `trasa_<mapa>.png` (zawsze ostatnia trasa) oraz kopia w `trasy/` z datą i godziną.
 
 ### 2. Trening PPO (raz)
 
