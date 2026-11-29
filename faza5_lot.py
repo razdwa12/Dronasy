@@ -1,4 +1,6 @@
 import sys
+import glob
+import os
 import numpy as np
 import matplotlib.pyplot as plt
 from stable_baselines3 import PPO
@@ -10,7 +12,12 @@ LOOKAHEAD = 0.6
 GUI = "--gui" in sys.argv
 
 PLIK = [a for a in sys.argv[1:] if a.endswith(".npy")]
-PLIK = PLIK[0] if PLIK else "trasa_PP_srodka.npy"
+if PLIK:
+    PLIK = PLIK[0]
+else:
+    PLIK = max(glob.glob("trasy/trasa_*.npy"), key=os.path.getmtime)
+print("trasa:", PLIK)
+WYNIK = os.path.join(os.path.dirname(PLIK), os.path.basename(PLIK).replace("trasa", "lot", 1))
 trasa = np.load(PLIK)
 ref = (trasa - trasa[0]) * SKALA + START
 
@@ -50,7 +57,7 @@ bledy = np.array([np.min(np.linalg.norm(ref - p, axis=1)) for p in lot])
 print("czas lotu [s]:", round(len(lot) / 30, 1))
 print("blad sredni [m]:", round(bledy.mean(), 3), "max [m]:", round(bledy.max(), 3))
 print("blad w skali mapy: sredni", round(bledy.mean() / SKALA, 1), "m, max", round(bledy.max() / SKALA, 1), "m")
-np.save(PLIK.replace("trasa", "lot"), lot)
+np.save(WYNIK, lot)
 
 # Zadanie 5.4
 fig = plt.figure(figsize=(16, 6))
@@ -70,5 +77,5 @@ ax.set_xlabel("czas [s]")
 ax.set_ylabel("odchylenie od trasy [m]")
 ax.set_title("Blad sledzenia")
 plt.tight_layout()
-plt.savefig(PLIK.replace("trasa", "lot").replace(".npy", ".png"), dpi=100)
+plt.savefig(WYNIK.replace(".npy", ".png"), dpi=100)
 plt.show()

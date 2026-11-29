@@ -141,7 +141,7 @@ python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5 --seed 3
 Ustawienia na górze pliku: `LOSOWE_PRZESZKODY` (liczba), `NA_TRASIE` (1 = stawiane na trasie wyznaczonej bez przeszkód, 0 = gdziekolwiek na mapie), `PRZESZKODA_R`, `PRZESZKODA_H`, `SEED` (ten sam seed = te same przeszkody).
 Przeszkody podnoszą powierzchnię terenu, więc A\* sam decyduje, czy je obejść, czy przelecieć nad nimi (jeśli zmieszczą się w limicie `Z_AGL_MAX`).
 
-Wynik: `trasa_<mapa>.npy` i `trasa_<mapa>.png` (zawsze ostatnia trasa) oraz kopia w `trasy/` z datą i godziną.
+Wynik: `trasy/trasa_<mapa>_<data>_<godzina>.npy` i `.png` – każda trasa osobno, nic się nie nadpisuje.
 
 ### 2. Trening PPO (raz)
 
@@ -173,12 +173,19 @@ python faza4_trening.py 2e6 8 --wznow model/ostatni.zip
 
 ### 3. Lot (dla każdej trasy)
 
+Bez podania pliku leci **najnowszą** trasą z `trasy/`:
+
 ```
-python faza5_lot.py trasa_PP_srodka.npy --gui
-python faza5_lot.py trasa_Poznan_glowny.npy --gui
+python faza5_lot.py --gui
 ```
 
-Wynik: błąd średni i maksymalny (w symulacji i w skali mapy), `lot_<mapa>.npy` i `lot_<mapa>.png`.
+Konkretna trasa:
+
+```
+python faza5_lot.py trasy/trasa_PP_srodka_20261129_154049.npy --gui
+```
+
+Wynik: błąd średni i maksymalny (w symulacji i w skali mapy) oraz `trasy/lot_<mapa>_<data>_<godzina>.npy` i `.png` obok trasy.
 
 ![Lot PPO po trasie A*](docs/lot_ppo.png)
 

@@ -182,9 +182,8 @@ print("dlugosc [m]:", round(dl, 1), "prosta [m]:", round(np.linalg.norm(trasa[-1
 print("suma wznoszen [m]:", round(wzn, 1))
 os.makedirs("trasy", exist_ok=True)
 archiwum = "trasy/trasa_" + nazwa + "_" + datetime.now().strftime("%Y%m%d_%H%M%S")
-np.save("trasa_" + nazwa + ".npy", trasa)
 np.save(archiwum + ".npy", trasa)
-print("zapisano: trasa_" + nazwa + ".npy oraz " + archiwum + ".npy")
+print("zapisano:", archiwum + ".npy")
 
 # Zadanie 2.6
 h_obj = np.nan_to_num(powierzchnia - grunt)
@@ -215,6 +214,5 @@ ax[1].set_ylim(dol, None)
 ax[1].legend()
 ax[1].set_title("Profil lotu")
 plt.tight_layout()
-plt.savefig("trasa_" + nazwa + ".png", dpi=100)
 plt.savefig(archiwum + ".png", dpi=100)
 plt.show()
