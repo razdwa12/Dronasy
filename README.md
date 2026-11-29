@@ -95,7 +95,60 @@ cd Dronasy
 source .venv/bin/activate
 ```
 
-## Uruchomienie
+## Szybki start
+
+Wszystko uruchamiasz z głównego folderu repo z włączonym venv:
+
+```
+cd Dronasy
+source .venv/bin/activate
+```
+
+**Trasy A\* dla obu map:**
+
+```
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc
+python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc
+```
+
+**To samo z 5 losowymi przeszkodami:**
+
+```
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5
+python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc --przeszkody 5
+```
+
+Każde uruchomienie wypisze na końcu, gdzie zapisało trasę, np. `zapisano: trasy/trasa_PP_srodka_20261129_154624.npy`.
+
+**Wizualizacja lotu – najnowsza trasa:**
+
+```
+python faza5_lot.py --gui
+```
+
+**Wizualizacja lotu – konkretna trasa.** Najpierw zobacz, jakie trasy masz:
+
+```
+ls trasy/trasa_*.npy
+```
+
+Potem podaj wybraną nazwę (daty w nazwach będą u Ciebie inne):
+
+```
+python faza5_lot.py trasy/trasa_PP_srodka_20261129_154624.npy --gui
+python faza5_lot.py trasy/trasa_Poznan_glowny_20261129_154635.npy --gui
+```
+
+Nazwy nie trzeba przepisywać: wpisz `python faza5_lot.py trasy/trasa_PP` i naciśnij **Tab** – terminal dopełni resztę (dwa razy Tab pokaże listę, jeśli pasuje kilka plików).
+
+| Flaga | Co robi |
+|---|---|
+| `--gui` | Okno PyBullet z lecącym dronem 3D |
+| bez `--gui` | Bez okna, szybciej – tylko wyniki w konsoli i wykres `trasy/lot_….png` |
+
+Lot jest bezpieczny, gdy `blad w skali mapy ... max` jest mniejszy niż ok. 10 m (margines `D_MIN` + dylatacja).
+
+## Uruchomienie (szczegóły)
 
 Najpierw pobierz mapę do `data/` (patrz `data/README.md`).
 
