@@ -59,7 +59,7 @@ if __name__ == "__main__":
         model.learn(total_timesteps=int(args.kroki),
                     callback=[ewaluacja, checkpointy],
                     reset_num_timesteps=args.wznow is None,
-                    tb_log_name="PPO")
+                    tb_log_name="PPO_wznow" if args.wznow else "PPO")
     except KeyboardInterrupt:
         print("przerwano - zapisuje")
     os.makedirs("model", exist_ok=True)
