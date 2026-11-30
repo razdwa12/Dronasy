@@ -308,7 +308,7 @@ Przy `--wznow` model wczytuje zapisane hiperparametry PPO – zmiany w `faza4` d
 
 ## Ograniczenia
 
-- **A\* nie zna dynamiki.** Trasa ma ostre załamania (45°/90°) i skoki wysokości – tam pojawiają się szczyty błędu. Wygładzenie trasy i krótsza marchewka zmniejszają błąd max.
-- **Trening różni się od użycia.** Model uczył się dolatywać do nieruchomego punktu, a w locie goni ruchomą marchewkę. Trening z ruchomym celem powinien zmniejszyć błąd.
+- **A\* nie zna dynamiki.** Trasa ma ostre załamania (45°/90°) i skoki wysokości – tam pojawiają się szczyty błędu. Krótsza marchewka (`LOOKAHEAD`) zmniejsza błąd max kosztem dłuższego lotu.
+- **Trening różni się od użycia.** Obecny model był trenowany na **nieruchomym** celu (doleć i zawiśnij), a w fazie 5 i 7 cel (marchewka) przesuwa się po trasie. *Możliwe usprawnienie, jeszcze niewdrożone:* trening z ruchomym celem.
 - **Dron nie widzi przeszkód.** Bezpieczeństwo wynika z trasy i marginesów, nie z reakcji drona.
 - **Dane wejściowe:** NMPT z Geoportalu w `.asc`, układ EPSG:2180.
