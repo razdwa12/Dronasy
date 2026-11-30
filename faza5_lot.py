@@ -21,7 +21,7 @@ args = parser.parse_args()
 GUI = args.gui
 
 if args.plik:
-    PLIK = args.plik
+    PLIK = os.path.splitext(args.plik)[0] + ".npy"
 else:
     PLIK = max(glob.glob("trasy/trasa_*.npy"), key=os.path.getmtime)
 print("trasa:", PLIK)
