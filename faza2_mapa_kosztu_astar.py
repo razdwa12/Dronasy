@@ -182,14 +182,17 @@ print("dlugosc [m]:", round(dl, 1), "prosta [m]:", round(np.linalg.norm(trasa[-1
 print("suma wznoszen [m]:", round(wzn, 1))
 os.makedirs("trasy", exist_ok=True)
 archiwum = "trasy/trasa_" + nazwa + "_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+teren = np.array([np.nan_to_num(powierzchnia)[i, j] for i, j in sciezka])
 np.save(archiwum + ".npy", trasa)
+np.savez(archiwum + "_info.npz", teren=teren, d_min=D_MIN, margines_poz=MARGIN * CELL)
 print("zapisano:", archiwum + ".npy")
 
 # Zadanie 2.6
 h_obj = np.nan_to_num(powierzchnia - grunt)
 ext = [X0, X0 + c * CELL, Y0, Y0 + r * CELL]
 fig, ax = plt.subplots(1, 2, figsize=(16, 7))
-ax[0].imshow(np.ma.masked_where(brak, h_obj), cmap="viridis", vmin=0, vmax=30, extent=ext)
+obraz = ax[0].imshow(np.ma.masked_where(brak, h_obj), cmap="viridis", vmin=0, vmax=30, extent=ext)
+plt.colorbar(obraz, ax=ax[0], label="wysokosc obiektow nad gruntem [m]", shrink=0.8)
 ax[0].imshow(np.ma.masked_where(~zakaz, zakaz), cmap="autumn", alpha=0.6, extent=ext)
 if strefy.any():
     ax[0].contour(XX, YY, strefy.astype(float), levels=[0.5], colors="cyan", linewidths=2)
@@ -201,18 +204,19 @@ ax[0].plot(trasa[:, 0], trasa[:, 1], "r-", lw=2, label="trasa")
 ax[0].plot(trasa[0, 0], trasa[0, 1], "wo", ms=8)
 ax[0].plot(trasa[-1, 0], trasa[-1, 1], "w*", ms=14)
 ax[0].legend(loc="lower right")
-ax[0].set_title("Trasa A*: " + nazwa)
+ax[0].set_title("Trasa A*: " + nazwa + " (czerwone = zakazane)")
+ax[0].set_xlabel("wschod [m, EPSG:2180]")
+ax[0].set_ylabel("polnoc [m]")
 
 s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(trasa[:, :2], axis=0), axis=1))])
-pod = [np.nan_to_num(powierzchnia)[i, j] for i, j in sciezka]
 dol = np.nanmin(grunt) - 5
-ax[1].fill_between(s, dol, pod, color="gray", label="teren + obiekty")
+ax[1].fill_between(s, dol, teren, color="gray", label="teren + obiekty")
 ax[1].plot(s, trasa[:, 2], "r-", lw=2, label="wysokosc lotu")
 ax[1].set_xlabel("droga [m]")
 ax[1].set_ylabel("wysokosc [m n.p.m.]")
 ax[1].set_ylim(dol, None)
 ax[1].legend()
-ax[1].set_title("Profil lotu")
+ax[1].set_title("Profil lotu (przeswit D_MIN = %.0f m)" % D_MIN)
 plt.tight_layout()
 plt.savefig(archiwum + ".png", dpi=100)
 plt.show()

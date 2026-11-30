@@ -84,7 +84,10 @@ Po locie okno zostaje - Enter w terminalu zamyka.
 Bez okna 3D (szybciej, tylko wyniki i wykres):
 python faza5_lot.py
 
-Lot bezpieczny gdy: "blad w skali mapy ... max" < 10 m
+Wyniki (w metrach w skali mapy):
+  blad poziomy max          < 10 m  (MARGIN x CELL)
+  max opadniecie ponizej    < D_MIN
+  -> "LOT BEZPIECZNY" / "LOT NIEBEZPIECZNY"
 
 
 --------------------------------------------------
@@ -99,6 +102,9 @@ python faza7_ewaluacja.py --n 20 --przeszkody 5
 Inny zestaw tras (seed):
 python faza7_ewaluacja.py --n 20 --przeszkody 5 --seed 1
 
+Z innym marginesem pionowym (np. 3 m):
+python faza7_ewaluacja.py --n 20 --d_min 3
+
 Podglad kazdego lotu w oknie (3x szybciej):
 python faza7_ewaluacja.py --n 5 --gui --predkosc 3
 
@@ -111,3 +117,13 @@ Wynik: wyniki/ewaluacja_<data>_<godzina>/
 --------------------------------------------------
 cd ~/Desktop/dronasy
 git pull
+
+Jesli masz lokalne zmiany w plikach (M w VS Code):
+git stash
+git pull
+git stash pop
+
+Wyslanie swoich zmian:
+git add -A
+git commit -m "opis zmiany"
+git push

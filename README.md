@@ -1,73 +1,204 @@
 # Dronasy
 
-Planowanie optymalnej trasy drona na podstawie mapy wysokościowej z Geoportalu (system wizyjny + A\*) i sterowanie lotem nauczone metodą RL (PPO) w symulatorze **gym-pybullet-drones** (Gymnasium + PyBullet).
+Dron, który sam wyznacza bezpieczną trasę nad miastem i ją przelatuje.
 
-![Trasa A* ze strefami do ominięcia](docs/trasa_strefy.png)
+- **Planowanie:** mapa wysokości z Geoportalu → przetwarzanie obrazu (OpenCV) → algorytm A\* → optymalna trasa 3D.
+- **Sterowanie:** sieć neuronowa wytrenowana metodą RL (PPO) steruje bezpośrednio 4 silnikami drona w symulatorze fizyki PyBullet.
+
+![Trasa A*](docs/trasa.png)
+
+---
+
+## Spis treści
+
+1. [Szybki start](#szybki-start)
+2. [Jak to działa](#jak-to-działa)
+3. [Skala i marginesy bezpieczeństwa](#skala-i-marginesy-bezpieczeństwa)
+4. [Pliki w repo](#pliki-w-repo)
+5. [Instalacja](#instalacja)
+6. [Wszystkie opcje](#wszystkie-opcje)
+7. [Parametry](#parametry)
+8. [Ograniczenia](#ograniczenia)
+
+Ściągawka ze wszystkimi komendami: [`KOMENDY.txt`](KOMENDY.txt).
+
+---
+
+## Szybki start
+
+Przy każdym nowym terminalu:
+
+```
+cd ~/Desktop/dronasy
+source .venv/bin/activate
+```
+
+| Krok | Komenda | Wynik |
+|---|---|---|
+| 1. Trasa A\* | `python faza2_mapa_kosztu_astar.py data/PP_srodka.asc` | `trasy/trasa_<mapa>_<data>.npy` + wykres |
+| 2. Trening (raz) | `python faza4_trening.py 3e6 8` | `model/best_model.zip` |
+| 3. Lot z podglądem | `python faza5_lot.py --gui` | okno 3D + `trasy/lot_….png` |
+| 4. Ewaluacja do raportu | `python faza7_ewaluacja.py --n 20 --przeszkody 5` | `wyniki/ewaluacja_<data>/` |
+
+Mapy NMPT trzeba najpierw pobrać do `data/` – instrukcja w [`data/README.md`](data/README.md).
+
+---
 
 ## Jak to działa
 
 ```
-NMPT z Geoportalu (.asc)
+ Geoportal (NMPT .asc)
         │
         ▼
-[mapa.py]  wczytanie, zgrubienie do siatki 5 m, grunt z NMPT (otwarcie morfologiczne)
+ mapa.py ─────────── wczytanie, siatka 5 m, grunt wyznaczony z NMPT
         │
         ▼
-[faza2]   system wizyjny (OpenCV) → mapa kosztu → A* → trasa_<mapa>.npy
-        │
-        ▼
-[faza5]   dron w PyBullet śledzi trasę, sterowany polityką PPO z [faza4]
+ faza2 ───────────── WIZJA (OpenCV) → mapa kosztu → A* → trasa .npy
+        │                                                  │
+        │      waypoint_env.py ── zadanie dla RL           │
+        │            │                                     │
+        │            ▼                                     │
+        │      faza4 ── trening PPO → model/best_model.zip │
+        │                                 │                │
+        ▼                                 ▼                ▼
+ faza5 / faza7 ───── dron w PyBullet leci trasą A*, sterowany przez PPO
 ```
 
-Planowanie i sterowanie są rozdzielone:
+**Kluczowa idea:** planowanie i sterowanie są rozdzielone. A\* zna mapę, ale nie zna fizyki. PPO zna fizykę, ale nie widzi mapy – uczy się tylko „doleć do punktu obok”. Dlatego **jeden wytrenowany model działa na każdej mapie** bez ponownego treningu.
 
-| Warstwa | Metoda | Zależy od mapy? |
-|---|---|---|
-| Planowanie trasy | Wizja (OpenCV) + A\* | Tak – liczona od zera dla każdej mapy i każdej pary punktów |
-| Sterowanie lotem | PPO (stable-baselines3), akcja = obroty 4 silników | **Nie** – polityka uczy się „leć do punktu przed sobą”, więc jeden model działa na każdej mapie |
+Fazy to osobne skrypty połączone plikami (`trasy/*.npy`, `model/*.zip`), nie jeden program.
 
-### Model planowania (faza 2)
+### Faza 2 – wizja i planowanie (`faza2_mapa_kosztu_astar.py`)
 
-Wysokość obiektów i przeszkody:
+**1. Wczytanie mapy** (`mapa.py`). NMPT (0,5 m) jest zgrubiany do siatki 5 m: dla powierzchni max z bloku, dla gruntu min. Grunt wyznaczany jest z samego NMPT **otwarciem morfologicznym** – erozja „zjada” budynki i drzewa węższe niż 80 m, dylatacja odtwarza rzeźbę terenu:
 
-$$h_{\text{obj}} = h_{\text{NMPT}} - h_{\text{NMT}}, \qquad \hat h_{\text{NMT}} = (h_{\text{NMPT}} \ominus B_{40\,\text{m}}) \oplus B_{40\,\text{m}}$$
+$$\hat h_{\text{grunt}} = (h_{\text{NMPT}} \ominus B_{40\,\text{m}}) \oplus B_{40\,\text{m}}$$
 
-Wysokość lotu (margines bezpieczeństwa przez dylatację):
+**2. Mapa kosztu (wizja).** Wysokość lotu nad każdą komórką i strefy zakazane:
 
-$$z_{\text{lot}} = \operatorname{dilate}(h_{\text{NMPT}}) + d_{\min}$$
+$$z_{\text{lot}} = \operatorname{dilate}_{10\,\text{m}}(h_{\text{NMPT}}) + D_{\min}$$
 
-Koszt krawędzi A\* (siatka 5 m, 8 sąsiadów):
+$$\text{zakaz} \iff z_{\text{lot}} - h_{\text{grunt}} > Z_{\text{AGL,max}} \;\lor\; \text{brak danych} \;\lor\; \text{strefa użytkownika}$$
 
-$$c(a \to b) = \|p_b - p_a\| + \lambda \max(0, \Delta z) + \mu \max(0, -\Delta z)$$
+Dylatacja daje margines poziomy (dron nie przeleci tuż przy krawędzi dachu), `D_MIN` – prześwit pionowy, a limit `Z_AGL_MAX` wyklucza rozwiązanie „wznieś się maksymalnie i leć prosto”.
 
-Komórki zakazane: brak danych, $z_{\text{lot}} - h_{\text{NMT}} > z_{\text{AGL,max}}$ oraz strefy podane przez użytkownika.
-To wyklucza rozwiązanie „wznieś się maksymalnie i leć prosto”.
+**3. A\*.** Graf: komórki 5 × 5 m, 8 sąsiadów. Koszt krawędzi:
 
-### Model sterowania (faza 4)
+$$c(a \to b) = \|p_b - p_a\| + \lambda \max(0, \Delta z) + \mu \max(0, -\Delta z), \qquad \lambda = 5,\ \mu = 1$$
 
-Dron Crazyflie 2.X, fizyka PyBullet 240 Hz, sterowanie 30 Hz. Obserwacja: błąd pozycji względem celu, kąty, prędkości liniowe i kątowe. Nagroda:
+Wznoszenie kosztuje 5× więcej niż metr w poziomie, więc A\* woli obejść wysoki budynek niż się nad nim wspinać. Heurystyka (odległość w linii prostej) jest dopuszczalna, więc **A\* daje optimum** na tej siatce.
 
-$$r_t = e^{-2\|p_t - p^*\|} - 0{,}02\,\|\omega_t\|, \qquad r_t = -10 \text{ przy rozbiciu}$$
+**4. Opcje.** Losowe punkty (`LOSUJ = 1`), strefy do ominięcia (`--omin`), losowe przeszkody – wieże 30–80 m stawiane na trasie (`--przeszkody N`).
 
-W trakcie treningu cel jest losowany w otoczeniu ±1 m. W fazie 5 trasa A\* jest skalowana 1:50, a dron goni punkt 0,6 m przed sobą na trasie.
+**5. Zapis.** `trasy/trasa_<mapa>_<data>.npy` (punkty x, y, z), `…_info.npz` (profil terenu i marginesy) oraz wykres.
 
-## Struktura repo
+### Faza 4 – zadanie i trening RL (`waypoint_env.py`, `faza4_trening.py`)
+
+**Środowisko** `WaypointAviary` (na bazie `gym-pybullet-drones`):
+
+| Element | Wartość |
+|---|---|
+| Dron | Crazyflie 2.X, 27 g, 4 silniki |
+| Fizyka / sterowanie | 240 Hz / 30 Hz |
+| Zadanie | doleć do celu wylosowanego ±1 m od startu i tam wisieć, epizod 8 s |
+| Akcja | 4 liczby $a_k \in [-1, 1]$: $\ \text{RPM}_k = \text{RPM}_{\text{hover}}(1 + 0{,}05\,a_k)$ |
+| Obserwacja | **błąd pozycji względem celu** $p - p^*$, kąty, prędkości, 15 ostatnich akcji (72 liczby) |
+| Koniec epizodu | 8 s albo rozbicie (> 2,5 m od celu, $z < 5$ cm, przechył > 46°) |
+
+Nagroda:
+
+$$r_t = e^{-2\|p_t - p^*\|} - 0{,}02\,\|\omega_t\|, \qquad r_t = -10 \ \text{przy rozbiciu}$$
+
+Obserwacja to błąd względem celu, a nie pozycja absolutna – dlatego model nie zależy od mapy.
+
+**Trening PPO:** 8 dronów równolegle, sieci aktor i krytyk po 2 × 128 neuronów. Co 20 tys. kroków 10 lotów testowych – najlepszy model trafia do `model/best_model.zip`.
+
+| Etap | Co widać w TensorBoard |
+|---|---|
+| 0–200 tys. kroków | dron spada po chwili, nagroda ok. −7 |
+| ok. 300 tys. | uczy się wisieć, `ep_len_mean` → 241 |
+| ok. 500 tys. | plateau, nagroda ok. 205 z 240 |
+
+### Faza 5 – lot po trasie (`faza5_lot.py`, `wizualizacja.py`, `metryki.py`)
+
+**Skalowanie.** Trasa ~1 km jest pomniejszana 1:50 (`SKALA = 0.02`) do rozmiarów, w których lata Crazyflie.
+
+**Śledzenie – „marchewka”.** Główna pętla sterowania (30 Hz):
+
+```
+co krok:
+    1. p = pozycja drona
+    2. znajdź najbliższy punkt trasy
+    3. cel = punkt 0,6 m dalej po trasie (marchewka)
+    4. akcja = model.predict([p − cel, kąty, prędkości, …])
+    5. env.step(akcja)  →  8 kroków fizyki
+    6. koniec, gdy dron dotarł albo spadł
+```
+
+To klasyczna pętla regulacji, w której regulatorem jest sieć neuronowa zamiast PID.
+
+**Wynik:** błąd w skali mapy, osobno poziomy i pionowy, werdykt BEZPIECZNY / NIEBEZPIECZNY i wykres:
+
+![Lot PPO](docs/lot.png)
+
+### Faza 7 – ewaluacja (`faza7_ewaluacja.py`)
+
+Fazy 2 i 5 w pętli: losuje N tras (na zmianę na obu mapach), opcjonalnie stawia przeszkody, planuje, leci bez okna i zbiera statystykę.
+
+![Ewaluacja](docs/ewaluacja.png)
+
+| Plik w `wyniki/ewaluacja_<data>/` | Zawartość |
+|---|---|
+| `podsumowanie.txt` | tabela: % sukcesów, błąd średni, max błąd poziomy, max opadnięcie, czas lotu |
+| `wyniki.csv` | jeden wiersz na trasę |
+| `statystyki.png` | bezpieczeństwo lotów, błąd a długość trasy, charakter tras |
+| `trasy.png` | wszystkie trasy na mapach, kolor = błąd |
+
+---
+
+## Skala i marginesy bezpieczeństwa
+
+**Skala.** Symulacja jest 50× mniejsza od terenu:
+
+$$e_{\text{mapa}} = \frac{e_{\text{sym}}}{0{,}02} = 50 \cdot e_{\text{sym}}$$
+
+Wszystkie wyniki w konsoli, na wykresach i w GUI podawane są **w skali mapy** (metry w terenie), chyba że opis mówi „w symulacji”.
+
+**Marginesy.** Są dwa i dotyczą różnych kierunków:
+
+| Margines | Parametr | Domyślnie | Kiedy lot jest bezpieczny |
+|---|---|---|---|
+| poziomy | `MARGIN × CELL` | 2 × 5 = 10 m | dron zboczył w bok mniej niż 10 m – wciąż jest nad terenem, który wliczono w wysokość lotu |
+| pionowy | `D_MIN` | 10 m | dron opadł poniżej trasy mniej niż `D_MIN` – nie zahaczy o dach |
+
+Wznoszenie się **ponad** trasę nie jest niebezpieczne, dlatego liczy się tylko opadnięcie.
+
+Typowe wyniki (model po 4 mln kroków): błąd średni ok. 2 m, max poziomo 4–7 m, max opadnięcie 2–5 m. Przy domyślnych marginesach (10 m) loty są bezpieczne; przy `D_MIN = 3` – nie zawsze (`python faza7_ewaluacja.py --d_min 3`).
+
+---
+
+## Pliki w repo
 
 | Plik | Za co odpowiada |
 |---|---|
-| `mapa.py` | Wczytanie `.asc`, zgrubienie siatki, wyznaczenie gruntu z NMPT gdy brak NMT |
-| `faza2_mapa_kosztu_astar.py` | System wizyjny (OpenCV: dylatacja, detekcja obiektów), mapa kosztu, A\*, strefy do ominięcia, zapis `trasa_<mapa>.npy` i wykresu |
-| `waypoint_env.py` | Własne środowisko `WaypointAviary` (Gymnasium) na bazie `gym-pybullet-drones`: obserwacja, nagroda, warunki rozbicia |
-| `faza4_trening.py` | Trening PPO: równoległe środowiska, ewaluacja, checkpointy, zapis przy Ctrl+C, wznawianie |
-| `wizualizacja.py` | Podgląd lotu w oknie PyBullet: trasa A* (zielona), ślad drona (czerwony), START/CEL, kamera śledząca drona, tempo w czasie rzeczywistym |
-| `faza7_ewaluacja.py` | Ewaluacja na serii losowych tras (obie mapy, opcjonalnie przeszkody): tabela CSV, podsumowanie i wykresy do raportu |
-| `faza5_lot.py` | Lot wytrenowanego drona po trasie A\*, statystyki błędu, wykresy, podgląd 3D (`--gui`) |
-| `data/` | Mapy NMPT z Geoportalu (nie są w repo – instrukcja w `data/README.md`) |
-| `docs/` | Przykładowe wyniki |
+| `mapa.py` | wczytanie `.asc`, zgrubienie siatki, grunt z NMPT |
+| `faza2_mapa_kosztu_astar.py` | wizja, mapa kosztu, A\*, strefy, przeszkody, zapis trasy |
+| `waypoint_env.py` | środowisko RL: obserwacja, akcja, nagroda, rozbicie |
+| `faza4_trening.py` | trening PPO, ewaluacja, checkpointy, wznawianie |
+| `faza5_lot.py` | lot jedną trasą, metryki, wykres |
+| `wizualizacja.py` | okno PyBullet: trasa, ślad, kamera, czas rzeczywisty |
+| `metryki.py` | przeliczanie skali i rozbicie błędu na poziomy / pionowy |
+| `faza7_ewaluacja.py` | seria losowych tras, tabela i wykresy do raportu |
+| `KOMENDY.txt` | ściągawka z komendami |
+| `data/` | mapy NMPT (nie w repo) |
 
-## Instalacja (Ubuntu 22.04)
+Foldery tworzone lokalnie (nie w repo): `model/`, `logi/`, `trasy/` (pojedyncze trasy i loty), `wyniki/` (serie z fazy 7).
 
-`gym-pybullet-drones` wymaga Pythona 3.12.
+---
+
+## Instalacja
+
+Ubuntu 22.04, Python 3.12 (wymagany przez `gym-pybullet-drones`):
 
 ```
 sudo add-apt-repository ppa:deadsnakes/ppa
@@ -76,223 +207,108 @@ sudo apt install python3.12 python3.12-venv python3.12-dev python3.12-tk build-e
 ```
 
 ```
-git clone https://github.com/razdwa12/Dronasy.git
-cd Dronasy
+git clone https://github.com/razdwa12/dronasy.git
+cd dronasy
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Instalacja kompiluje PyBullet, więc potrwa kilka minut. Sprawdzenie:
+Sprawdzenie:
 
 ```
 python -c "import gym_pybullet_drones, cv2, stable_baselines3; print('ok')"
 ```
 
-Przy każdym nowym terminalu:
+---
 
-```
-cd Dronasy
-source .venv/bin/activate
-```
+## Wszystkie opcje
 
-## Szybki start
+### Faza 2
 
-Wszystko uruchamiasz z głównego folderu repo z włączonym venv:
-
-```
-cd Dronasy
-source .venv/bin/activate
-```
-
-**Trasy A\* dla obu map:**
+Ustawienia na górze pliku: `MAPA`, `LOSUJ` (0 = `START_XY`/`CEL_XY`, 1 = losowo), `LOSOWE_PRZESZKODY`, `SEED`.
 
 ```
 python faza2_mapa_kosztu_astar.py data/PP_srodka.asc
-python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc
-```
-
-**To samo z 5 losowymi przeszkodami:**
-
-```
-python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5
 python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc --przeszkody 5
-```
-
-Każde uruchomienie wypisze na końcu, gdzie zapisało trasę, np. `zapisano: trasy/trasa_PP_srodka_20261129_154624.npy`.
-
-**Wizualizacja lotu – najnowsza trasa:**
-
-```
-python faza5_lot.py --gui
-```
-
-**Wizualizacja lotu – konkretna trasa.** Najpierw zobacz, jakie trasy masz:
-
-```
-ls trasy/trasa_*.npy
-```
-
-Potem podaj wybraną nazwę (daty w nazwach będą u Ciebie inne):
-
-```
-python faza5_lot.py trasy/trasa_PP_srodka_20261129_154624.npy --gui
-python faza5_lot.py trasy/trasa_Poznan_glowny_20261129_154635.npy --gui
-```
-
-Nazwy nie trzeba przepisywać: wpisz `python faza5_lot.py trasy/trasa_PP` i naciśnij **Tab** – terminal dopełni resztę (dwa razy Tab pokaże listę, jeśli pasuje kilka plików).
-
-| Flaga | Co robi |
-|---|---|
-| `--gui` | Okno PyBullet: zielona trasa A*, czerwony ślad drona, kamera za dronem, czas rzeczywisty |
-| `--predkosc 2` | Tempo odtwarzania (1 = czas rzeczywisty, 2 = dwa razy szybciej, 0.5 = zwolnione) |
-| `--dystans 3` | Odległość kamery od drona [m] (domyślnie 1.5) |
-| `--bez_kamery` | Kamera stoi w miejscu – można ją obracać myszą (Ctrl + lewy przycisk) i przybliżać kółkiem |
-| bez `--gui` | Bez okna, szybciej – tylko wyniki w konsoli i wykres `trasy/lot_….png` |
-
-Po zakończeniu lotu okno zostaje otwarte – zamykasz je klawiszem Enter w terminalu.
-
-Lot jest bezpieczny, gdy `blad w skali mapy ... max` jest mniejszy niż ok. 10 m (margines `D_MIN` + dylatacja).
-
-## Uruchomienie (szczegóły)
-
-Najpierw pobierz mapę do `data/` (patrz `data/README.md`).
-
-### 1. Trasa A\* (dla każdej mapy)
-
-Ustawienia na górze `faza2_mapa_kosztu_astar.py`:
-
-```python
-MAPA = "data/PP_srodka.asc"
-LOSUJ = 0                     # 0 = START_XY/CEL_XY, 1 = losowe punkty
-START_XY = (360617, 506096)   # wschód, północ [m, EPSG:2180]
-CEL_XY = (360460, 507046)
-MIN_ODLEGLOSC = 500.0         # min. odległość przy losowaniu
-```
-
-```
-python faza2_mapa_kosztu_astar.py
-```
-
-Albo z terminala (flagi mają pierwszeństwo nad ustawieniami w pliku):
-
-```
-python faza2_mapa_kosztu_astar.py data/Poznan_glowny.asc
-python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --start 360617 506096 --cel 360460 507046
-```
-
-Strefy do ominięcia (opcjonalne, można podawać wielokrotnie):
-
-```
-python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --omin 360600 506550 120 --omin_prost 360300 506800 360500 506900
-```
-
-- `--omin X Y R` – koło o środku (X, Y) i promieniu R metrów
-- `--omin_prost X1 Y1 X2 Y2` – prostokąt
-
-Losowe przeszkody (np. wieże/dźwigi o wysokości 30–80 m i promieniu 10–40 m):
-
-```
-python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5
 python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --przeszkody 5 --seed 3
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --start 360200 505600 --cel 361500 507300
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --omin 360600 506550 120
+python faza2_mapa_kosztu_astar.py data/PP_srodka.asc --omin_prost 360300 506800 360500 506900
 ```
 
-Ustawienia na górze pliku: `LOSOWE_PRZESZKODY` (liczba), `NA_TRASIE` (1 = stawiane na trasie wyznaczonej bez przeszkód, 0 = gdziekolwiek na mapie), `PRZESZKODA_R`, `PRZESZKODA_H`, `SEED` (ten sam seed = te same przeszkody).
-Przeszkody podnoszą powierzchnię terenu, więc A\* sam decyduje, czy je obejść, czy przelecieć nad nimi (jeśli zmieszczą się w limicie `Z_AGL_MAX`).
+Współrzędne w metrach EPSG:2180: pierwsza liczba **wschód**, druga **północ** (Geoportal na dolnym pasku pokazuje odwrotnie).
 
-Wynik: `trasy/trasa_<mapa>_<data>_<godzina>.npy` i `.png` – każda trasa osobno, nic się nie nadpisuje.
-
-### 2. Trening PPO (raz)
+### Faza 4
 
 ```
 python faza4_trening.py 3e6 8
-```
-
-Argumenty: liczba kroków, liczba równoległych środowisk. 3 mln kroków to około godziny na laptopie.
-Ctrl+C w dowolnym momencie zapisuje `model/ostatni.zip`.
-
-Podgląd treningu w drugim terminalu:
-
-```
-tensorboard --logdir logi
-```
-
-Wznowienie treningu (liczba = dodatkowe kroki):
-
-```
 python faza4_trening.py 2e6 8 --wznow model/ostatni.zip
+tensorboard --logdir logi --reload_interval 5
 ```
 
-| Plik w `model/` | Kiedy | Do czego |
-|---|---|---|
-| `best_model.zip` | Najlepsza ewaluacja (10 lotów) | Lot w fazie 5 |
-| `ostatni.zip` | Koniec treningu lub Ctrl+C | Wznawianie |
-| `checkpointy/` | Co 100 tys. kroków | Kopie zapasowe |
-| `best.txt` | Razem z `best_model` | Żeby wznowienie nie nadpisało lepszego modelu |
+Ctrl+C zapisuje `model/ostatni.zip`. Przy wznowieniu liczba kroków to kroki **dodatkowe**.
 
-### 3. Lot (dla każdej trasy)
+| Plik w `model/` | Do czego |
+|---|---|
+| `best_model.zip` | lot (faza 5 i 7) |
+| `ostatni.zip` | wznawianie treningu |
+| `checkpointy/` | kopie co 100 tys. kroków |
 
-Bez podania pliku leci **najnowszą** trasą z `trasy/`:
+### Faza 5
 
 ```
 python faza5_lot.py --gui
+python faza5_lot.py trasy/trasa_PP_srodka_20261130_143629.npy --gui
+python faza5_lot.py --gui --predkosc 2
+python faza5_lot.py --gui --dystans 3
+python faza5_lot.py --gui --bez_kamery
+python faza5_lot.py
 ```
 
-Konkretna trasa:
+Bez nazwy pliku leci najnowszą trasą. Nazwę najwygodniej dopełniać klawiszem Tab.
 
-```
-python faza5_lot.py trasy/trasa_PP_srodka_20261129_154049.npy --gui
-```
+| Flaga | Działanie |
+|---|---|
+| `--gui` | okno PyBullet: zielona trasa A\*, czerwony ślad, kamera za dronem |
+| `--predkosc` | tempo (1 = czas rzeczywisty) |
+| `--dystans` | odległość kamery [m] |
+| `--bez_kamery` | kamera nieruchoma (Ctrl + lewy przycisk = obrót, kółko = zoom) |
 
-Wynik: błąd średni i maksymalny (w symulacji i w skali mapy) oraz `trasy/lot_<mapa>_<data>_<godzina>.npy` i `.png` obok trasy.
-
-![Lot PPO po trasie A*](docs/lot_ppo.png)
-
-### 4. Ewaluacja na wielu trasach (faza 7)
-
-Losuje trasy naprzemiennie na obu mapach (start i cel 500–1200 m od siebie), planuje A\*, leci bez okna i zbiera wyniki:
+### Faza 7
 
 ```
 python faza7_ewaluacja.py
 python faza7_ewaluacja.py --n 20 --przeszkody 5
 python faza7_ewaluacja.py --n 20 --przeszkody 5 --seed 1
+python faza7_ewaluacja.py --d_min 3
 python faza7_ewaluacja.py --n 5 --gui --predkosc 3
 ```
 
-`--gui` pokazuje każdy lot w oknie PyBullet (domyślnie 3× szybciej niż w rzeczywistości).
-
-Wynik w `wyniki/ewaluacja_<data>_<godzina>/`:
-
-| Plik | Zawartość |
-|---|---|
-| `podsumowanie.txt` | Tabela per mapa i razem: % sukcesów, błąd średni/max, wydłużenie trasy, czas lotu |
-| `wyniki.csv` | Jeden wiersz na trasę (start, cel, długość, koszt J z przeszkodami i bez, błędy, sukces) |
-| `statystyki.png` | Histogram błędu max, błąd a długość trasy, charakter tras |
-| `trasy.png` | Wszystkie trasy na mapach, kolor = błąd max |
-| `trasa_XX.npy`, `lot_XX.npy` | Dane każdej trasy i lotu |
-
-Sukces = dron dotarł do celu, nie rozbił się i max błąd < `D_MIN` (10 m).
+---
 
 ## Parametry
 
 | Plik | Parametr | Domyślnie | Znaczenie |
 |---|---|---|---|
-| `faza2` | `CELL` | 5 m | Rozdzielczość siatki A\* |
-| `faza2` | `D_MIN` | 10 m | Minimalny prześwit nad przeszkodami |
-| `faza2` | `Z_AGL_MAX` | 60 m | Maks. wysokość nad gruntem |
-| `faza2` | `MARGIN` | 2 komórki | Promień dylatacji (margines bezpieczeństwa) |
-| `faza2` | `LAMBDA` / `MU` | 5 / 1 | Kara za wznoszenie / opadanie |
-| `faza4` | `n_steps`, `batch_size`, `learning_rate`, `gamma`, `net_arch` | 1024, 256, 3e-4, 0,99, [128,128] | Hiperparametry PPO |
-| `waypoint_env` | `EPISODE_LEN_SEC` | 8 s | Długość epizodu |
-| `waypoint_env` | zakres celu w `reset()` | ±1 m (xy), ±0,5 m (z) | Skąd losowane są cele w treningu |
-| `faza5` | `SKALA` | 0,02 | Skala mapa → symulacja (1:50) |
-| `faza5` | `LOOKAHEAD` | 0,6 m | Odległość „marchewki” na trasie |
+| faza2, faza7 | `CELL` | 5 m | rozdzielczość siatki A\* |
+| faza2, faza7 | `D_MIN` | 10 m | prześwit nad przeszkodami = margines pionowy |
+| faza2, faza7 | `MARGIN` | 2 komórki | promień dylatacji = margines poziomy (10 m) |
+| faza2, faza7 | `Z_AGL_MAX` | 60 m | maks. wysokość nad gruntem |
+| faza2, faza7 | `LAMBDA` / `MU` | 5 / 1 | kara za wznoszenie / opadanie |
+| faza4 | `n_steps`, `batch_size`, `learning_rate`, `gamma`, `net_arch` | 1024, 256, 3e-4, 0,99, [128, 128] | hiperparametry PPO |
+| waypoint_env | `EPISODE_LEN_SEC` | 8 s | długość epizodu |
+| faza5, faza7 | `SKALA` | 0,02 | skala mapa → symulacja (1:50) |
+| faza5, faza7 | `LOOKAHEAD` | 0,6 m | odległość marchewki (mniejsza = wolniej, dokładniej) |
 
-Uwaga: przy `--wznow` model wczytuje swoje zapisane hiperparametry PPO – zmiany w `faza4` działają przy treningu od zera. Zmiany w `waypoint_env.py` działają od razu.
+Przy `--wznow` model wczytuje zapisane hiperparametry PPO – zmiany w `faza4` działają tylko przy treningu od zera.
+
+---
 
 ## Ograniczenia
 
-- A\* daje optimum kosztu $J$ na siatce 5 m, ale nie uwzględnia dynamiki (prędkości, przyspieszeń, promienia skrętu) – tę część przejmuje PPO.
-- Dron nie widzi przeszkód; bezpieczeństwo wynika z trasy i marginesu $d_{\min}$ + dylatacja. Lot jest bezpieczny, gdy maksymalny błąd śledzenia (w skali mapy) jest mniejszy od tego marginesu.
-- Dane wejściowe: NMPT z Geoportalu w `.asc`, układ EPSG:2180.
+- **A\* nie zna dynamiki.** Trasa ma ostre załamania (45°/90°) i skoki wysokości – tam pojawiają się szczyty błędu. Wygładzenie trasy i krótsza marchewka zmniejszają błąd max.
+- **Trening różni się od użycia.** Model uczył się dolatywać do nieruchomego punktu, a w locie goni ruchomą marchewkę. Trening z ruchomym celem powinien zmniejszyć błąd.
+- **Dron nie widzi przeszkód.** Bezpieczeństwo wynika z trasy i marginesów, nie z reakcji drona.
+- **Dane wejściowe:** NMPT z Geoportalu w `.asc`, układ EPSG:2180.

@@ -12,6 +12,7 @@ from stable_baselines3 import PPO
 from mapa import wczytaj_mape
 from waypoint_env import WaypointAviary, START
 from wizualizacja import Wizualizacja
+from metryki import zageszczona_trasa, do_mapy, rozbij_blad
 
 warnings.filterwarnings("ignore")
 
@@ -34,7 +35,8 @@ PRZESZKODA_H = (30.0, 80.0)
 
 SKALA = 0.02
 LOOKAHEAD = 0.6
-PROG_BEZPIECZENSTWA = D_MIN
+MARGINES_POZ = MARGIN * CELL
+MARGINES_PION = D_MIN
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--n", type=int, default=N_TRAS)
@@ -42,8 +44,11 @@ parser.add_argument("--przeszkody", type=int, default=PRZESZKODY)
 parser.add_argument("--seed", type=int, default=SEED)
 parser.add_argument("--mapy", nargs="+", default=MAPY)
 parser.add_argument("--gui", action="store_true")
+parser.add_argument("--d_min", type=float, default=D_MIN)
 parser.add_argument("--predkosc", type=float, default=3.0)
 args = parser.parse_args()
+D_MIN = args.d_min
+MARGINES_PION = D_MIN
 rng = np.random.default_rng(args.seed)
 
 
@@ -125,9 +130,7 @@ class Planer:
 
 # Zadanie 7.2
 def lec(model, trasa):
-    ref = (trasa - trasa[0]) * SKALA + START
-    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(ref, axis=0), axis=1))])
-    ref = np.column_stack([np.interp(np.arange(0, s[-1], 0.05), s, ref[:, k]) for k in range(3)])
+    ref = zageszczona_trasa(trasa, SKALA, START)
     env = WaypointAviary(gui=args.gui, losuj_cel=False)
     env.ustaw_cel(ref[0])
     env.reset()
@@ -154,8 +157,8 @@ def lec(model, trasa):
             break
     env.close()
     lot = np.array(lot)
-    bledy = np.array([np.min(np.linalg.norm(ref - p, axis=1)) for p in lot]) / SKALA
-    return lot, bledy, dotarl, rozbity
+    _, e_xy, dz = rozbij_blad(do_mapy(ref, trasa, SKALA, START), do_mapy(lot, trasa, SKALA, START))
+    return lot, e_xy, dz, dotarl, rozbity
 
 
 # Zadanie 7.3
@@ -187,8 +190,10 @@ for k in range(args.n):
     dl = np.sum(np.linalg.norm(np.diff(trasa[:, :2], axis=0), axis=1))
     prosta = np.linalg.norm(trasa[-1, :2] - trasa[0, :2])
     wzn = np.sum(np.clip(np.diff(trasa[:, 2]), 0, None))
-    lot, bledy, dotarl, rozbity = lec(model, trasa)
-    sukces = dotarl and not rozbity and bledy.max() < PROG_BEZPIECZENSTWA
+    lot, e_xy, dz, dotarl, rozbity = lec(model, trasa)
+    bledy = np.sqrt(e_xy ** 2 + dz ** 2)
+    opadniecie = max(0.0, -dz.min())
+    sukces = dotarl and not rozbity and e_xy.max() < MARGINES_POZ and opadniecie < MARGINES_PION
 
     w = dict(nr=k + 1, mapa=planer.nazwa,
              start_x=round(trasa[0, 0]), start_y=round(trasa[0, 1]),
@@ -199,13 +204,14 @@ for k in range(args.n):
              J=round(J, 1), J_bez_przeszkod=round(J0, 1),
              czas_lotu_s=round(len(lot) / 30, 1),
              blad_sredni_m=round(bledy.mean(), 2), blad_max_m=round(bledy.max(), 2),
+             blad_poz_max_m=round(e_xy.max(), 2), opadniecie_max_m=round(opadniecie, 2),
              dotarl=int(dotarl), rozbity=int(rozbity), sukces=int(sukces))
     wyniki.append(w)
     przyklady.append((planer, trasa, przeszkody, w))
     np.save(folder + "/trasa_%02d.npy" % (k + 1), trasa)
     np.save(folder + "/lot_%02d.npy" % (k + 1), lot)
-    print("trasa %2d/%d %-14s dl=%6.0f m  blad sr=%4.1f m  max=%4.1f m  %s" % (
-        k + 1, args.n, planer.nazwa, dl, bledy.mean(), bledy.max(), "OK" if sukces else "PORAZKA"))
+    print("trasa %2d/%d %-14s dl=%5.0f m  blad sr=%4.1f  poziomy max=%4.1f  opadniecie=%4.1f m  %s" % (
+        k + 1, args.n, planer.nazwa, dl, bledy.mean(), e_xy.max(), opadniecie, "OK" if sukces else "PORAZKA"))
 
 # Zadanie 7.4
 with open(folder + "/wyniki.csv", "w", newline="") as f:
@@ -220,17 +226,20 @@ def kol(nazwa, mapa=None):
 
 linie = []
 linie.append("EWALUACJA - %d tras, przeszkody na trasie: %d, seed: %d" % (len(wyniki), args.przeszkody, args.seed))
-linie.append("model: model/best_model.zip, prog bezpieczenstwa: max blad < %.0f m" % PROG_BEZPIECZENSTWA)
+linie.append("model: model/best_model.zip")
+linie.append("sukces = dotarl, nie rozbil sie, blad poziomy < %.0f m i opadniecie ponizej trasy < %.0f m" % (
+    MARGINES_POZ, MARGINES_PION))
+linie.append("wszystkie bledy w metrach w skali mapy")
 linie.append("")
-linie.append("%-16s %5s %9s %11s %11s %11s %10s %9s" % (
-    "mapa", "tras", "sukces", "blad_sr", "blad_max", "max_max", "wydluz.", "czas_s"))
+linie.append("%-16s %5s %8s %9s %11s %11s %10s %9s" % (
+    "mapa", "tras", "sukces", "blad_sr", "poz_max", "opadn_max", "wydluz.", "czas_s"))
 for mapa in [p.nazwa for p in planery] + [None]:
     if len(kol("nr", mapa)) == 0:
         continue
-    linie.append("%-16s %5d %8.0f%% %8.2f m  %8.2f m  %8.2f m  %9.3f %9.1f" % (
+    linie.append("%-16s %5d %7.0f%% %7.2f m  %8.2f m  %8.2f m  %9.3f %9.1f" % (
         mapa or "RAZEM", len(kol("nr", mapa)), 100 * kol("sukces", mapa).mean(),
-        kol("blad_sredni_m", mapa).mean(), kol("blad_max_m", mapa).mean(),
-        kol("blad_max_m", mapa).max(), kol("wydluzenie", mapa).mean(), kol("czas_lotu_s", mapa).mean()))
+        kol("blad_sredni_m", mapa).mean(), kol("blad_poz_max_m", mapa).max(),
+        kol("opadniecie_max_m", mapa).max(), kol("wydluzenie", mapa).mean(), kol("czas_lotu_s", mapa).mean()))
 linie.append("")
 linie.append("rozbicia: %d, nie dotarl: %d" % (kol("rozbity").sum(), (1 - kol("dotarl")).sum()))
 tekst = "\n".join(linie)
@@ -242,16 +251,20 @@ with open(folder + "/podsumowanie.txt", "w") as f:
 # Zadanie 7.5
 fig, ax = plt.subplots(1, 3, figsize=(18, 5))
 for mapa in [p.nazwa for p in planery]:
-    ax[0].hist(kol("blad_max_m", mapa), bins=10, alpha=0.6, label=mapa)
-ax[0].axvline(PROG_BEZPIECZENSTWA, color="r", ls="--", label="prog bezpieczenstwa")
-ax[0].set_xlabel("blad maksymalny [m]")
-ax[0].set_ylabel("liczba tras")
-ax[0].set_title("Rozklad bledu maksymalnego")
-ax[0].legend()
+    ax[0].scatter(kol("blad_poz_max_m", mapa), kol("opadniecie_max_m", mapa), s=40, label=mapa)
+ax[0].axvline(MARGINES_POZ, color="r", ls="--")
+ax[0].axhline(MARGINES_PION, color="r", ls="--")
+ax[0].fill_between([0, MARGINES_POZ], 0, MARGINES_PION, color="g", alpha=0.1, label="strefa bezpieczna")
+ax[0].set_xlim(0, max(MARGINES_POZ, kol("blad_poz_max_m").max()) * 1.15)
+ax[0].set_ylim(0, max(MARGINES_PION, kol("opadniecie_max_m").max()) * 1.15)
+ax[0].set_xlabel("max blad poziomy [m]")
+ax[0].set_ylabel("max opadniecie ponizej trasy [m]")
+ax[0].set_title("Bezpieczenstwo lotow (1 punkt = 1 trasa)")
+ax[0].legend(fontsize=8)
 for mapa in [p.nazwa for p in planery]:
     ax[1].scatter(kol("dlugosc_m", mapa), kol("blad_sredni_m", mapa), label=mapa + " sredni")
     ax[1].scatter(kol("dlugosc_m", mapa), kol("blad_max_m", mapa), marker="x", label=mapa + " max")
-ax[1].axhline(PROG_BEZPIECZENSTWA, color="r", ls="--")
+ax[1].axhline(MARGINES_POZ, color="r", ls="--")
 ax[1].set_xlabel("dlugosc trasy [m]")
 ax[1].set_ylabel("blad [m]")
 ax[1].set_title("Blad a dlugosc trasy")
@@ -267,7 +280,7 @@ plt.savefig(folder + "/statystyki.png", dpi=100)
 # Zadanie 7.6
 fig, axs = plt.subplots(1, len(planery), figsize=(8 * len(planery), 8))
 axs = np.atleast_1d(axs)
-norma = matplotlib.colors.Normalize(0, PROG_BEZPIECZENSTWA)
+norma = matplotlib.colors.Normalize(0, MARGINES_POZ)
 for ax, planer in zip(axs, planery):
     h_obj = np.nan_to_num(planer.pow_bazowa - planer.grunt)
     ext = [planer.X0, planer.X0 + planer.c * CELL, planer.Y0, planer.Y0 + planer.r * CELL]
