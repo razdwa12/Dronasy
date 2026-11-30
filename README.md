@@ -59,6 +59,7 @@ W trakcie treningu cel jest losowany w otoczeniu ±1 m. W fazie 5 trasa A\* jest
 | `faza2_mapa_kosztu_astar.py` | System wizyjny (OpenCV: dylatacja, detekcja obiektów), mapa kosztu, A\*, strefy do ominięcia, zapis `trasa_<mapa>.npy` i wykresu |
 | `waypoint_env.py` | Własne środowisko `WaypointAviary` (Gymnasium) na bazie `gym-pybullet-drones`: obserwacja, nagroda, warunki rozbicia |
 | `faza4_trening.py` | Trening PPO: równoległe środowiska, ewaluacja, checkpointy, zapis przy Ctrl+C, wznawianie |
+| `wizualizacja.py` | Podgląd lotu w oknie PyBullet: trasa A* (zielona), ślad drona (czerwony), START/CEL, kamera śledząca drona, tempo w czasie rzeczywistym |
 | `faza7_ewaluacja.py` | Ewaluacja na serii losowych tras (obie mapy, opcjonalnie przeszkody): tabela CSV, podsumowanie i wykresy do raportu |
 | `faza5_lot.py` | Lot wytrenowanego drona po trasie A\*, statystyki błędu, wykresy, podgląd 3D (`--gui`) |
 | `data/` | Mapy NMPT z Geoportalu (nie są w repo – instrukcja w `data/README.md`) |
@@ -144,8 +145,13 @@ Nazwy nie trzeba przepisywać: wpisz `python faza5_lot.py trasy/trasa_PP` i naci
 
 | Flaga | Co robi |
 |---|---|
-| `--gui` | Okno PyBullet z lecącym dronem 3D |
+| `--gui` | Okno PyBullet: zielona trasa A*, czerwony ślad drona, kamera za dronem, czas rzeczywisty |
+| `--predkosc 2` | Tempo odtwarzania (1 = czas rzeczywisty, 2 = dwa razy szybciej, 0.5 = zwolnione) |
+| `--dystans 3` | Odległość kamery od drona [m] (domyślnie 1.5) |
+| `--bez_kamery` | Kamera stoi w miejscu – można ją obracać myszą (Ctrl + lewy przycisk) i przybliżać kółkiem |
 | bez `--gui` | Bez okna, szybciej – tylko wyniki w konsoli i wykres `trasy/lot_….png` |
+
+Po zakończeniu lotu okno zostaje otwarte – zamykasz je klawiszem Enter w terminalu.
 
 Lot jest bezpieczny, gdy `blad w skali mapy ... max` jest mniejszy niż ok. 10 m (margines `D_MIN` + dylatacja).
 
@@ -251,7 +257,10 @@ Losuje trasy naprzemiennie na obu mapach (start i cel 500–1200 m od siebie), p
 python faza7_ewaluacja.py
 python faza7_ewaluacja.py --n 20 --przeszkody 5
 python faza7_ewaluacja.py --n 20 --przeszkody 5 --seed 1
+python faza7_ewaluacja.py --n 5 --gui --predkosc 3
 ```
+
+`--gui` pokazuje każdy lot w oknie PyBullet (domyślnie 3× szybciej niż w rzeczywistości).
 
 Wynik w `wyniki/ewaluacja_<data>_<godzina>/`:
 

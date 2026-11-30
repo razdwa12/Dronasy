@@ -68,6 +68,19 @@ Konkretna trasa (wpisz poczatek nazwy i nacisnij TAB):
 python faza5_lot.py trasy/trasa_PP_srodka_<data>_<godzina>.npy --gui
 python faza5_lot.py trasy/trasa_Poznan_glowny_<data>_<godzina>.npy --gui
 
+Wolniej / szybciej (1 = czas rzeczywisty):
+python faza5_lot.py --gui --predkosc 0.5
+python faza5_lot.py --gui --predkosc 2
+
+Kamera dalej od drona:
+python faza5_lot.py --gui --dystans 3
+
+Kamera nieruchoma (obracasz mysza: Ctrl + lewy przycisk, kolko = zoom):
+python faza5_lot.py --gui --bez_kamery
+
+W oknie: zielona linia = trasa A*, czerwona = slad drona.
+Po locie okno zostaje - Enter w terminalu zamyka.
+
 Bez okna 3D (szybciej, tylko wyniki i wykres):
 python faza5_lot.py
 
@@ -85,6 +98,9 @@ python faza7_ewaluacja.py --n 20 --przeszkody 5
 
 Inny zestaw tras (seed):
 python faza7_ewaluacja.py --n 20 --przeszkody 5 --seed 1
+
+Podglad kazdego lotu w oknie (3x szybciej):
+python faza7_ewaluacja.py --n 5 --gui --predkosc 3
 
 Wynik: wyniki/ewaluacja_<data>_<godzina>/
   podsumowanie.txt, wyniki.csv, statystyki.png, trasy.png

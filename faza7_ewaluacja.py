@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 from stable_baselines3 import PPO
 from mapa import wczytaj_mape
 from waypoint_env import WaypointAviary, START
+from wizualizacja import Wizualizacja
 
 warnings.filterwarnings("ignore")
 
@@ -40,6 +41,8 @@ parser.add_argument("--n", type=int, default=N_TRAS)
 parser.add_argument("--przeszkody", type=int, default=PRZESZKODY)
 parser.add_argument("--seed", type=int, default=SEED)
 parser.add_argument("--mapy", nargs="+", default=MAPY)
+parser.add_argument("--gui", action="store_true")
+parser.add_argument("--predkosc", type=float, default=3.0)
 args = parser.parse_args()
 rng = np.random.default_rng(args.seed)
 
@@ -125,14 +128,15 @@ def lec(model, trasa):
     ref = (trasa - trasa[0]) * SKALA + START
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(ref, axis=0), axis=1))])
     ref = np.column_stack([np.interp(np.arange(0, s[-1], 0.05), s, ref[:, k]) for k in range(3)])
-    env = WaypointAviary(gui=False, losuj_cel=False)
+    env = WaypointAviary(gui=args.gui, losuj_cel=False)
     env.ustaw_cel(ref[0])
     env.reset()
+    wiz = Wizualizacja(env, ref, predkosc=args.predkosc) if args.gui else None
     lot = []
     indeks = 0
     rozbity = False
     dotarl = False
-    for _ in range(30 * 180):
+    for krok in range(30 * 180):
         p = env._getDroneStateVector(0)[0:3]
         lot.append(p.copy())
         indeks += int(np.argmin(np.linalg.norm(ref[indeks:indeks + 200] - p, axis=1)))
@@ -140,6 +144,8 @@ def lec(model, trasa):
         env.ustaw_cel(ref[cel])
         akcja, _ = model.predict(env._computeObs(), deterministic=True)
         env.step(akcja)
+        if wiz:
+            wiz.krok(p, krok, np.min(np.linalg.norm(ref[indeks:indeks + 200] - p, axis=1)) / SKALA)
         if cel == len(ref) - 1 and np.linalg.norm(p - ref[-1]) < 0.1:
             dotarl = True
             break
